@@ -24433,16 +24433,64 @@ func (msgs Messages) LocalKeysAgentSocket() string {
 	return Catalog.Format(msgs.locale, "localKeysAgentSocket", nil)
 }
 
-// LocalKeysAgentSocketNote says "Enter an absolute path or a path starting with ~/ for new connections. Leave blank to use SSHYard’s SSH_AUTH_SOCK, …"
+// LocalKeysAgentSocketNote says "Choose or enter an SSH agent socket path for new connections. The system default uses SSHYard’s own SSH_AUTH_SOCK, …"
 // in the language the app shows.
 func LocalKeysAgentSocketNote() string {
 	return Catalog.Say("localKeysAgentSocketNote", nil)
 }
 
-// LocalKeysAgentSocketNote says "Enter an absolute path or a path starting with ~/ for new connections. Leave blank to use SSHYard’s SSH_AUTH_SOCK, …"
+// LocalKeysAgentSocketNote says "Choose or enter an SSH agent socket path for new connections. The system default uses SSHYard’s own SSH_AUTH_SOCK, …"
 // in the language of msgs.
 func (msgs Messages) LocalKeysAgentSocketNote() string {
 	return Catalog.Format(msgs.locale, "localKeysAgentSocketNote", nil)
+}
+
+// LocalKeysAgentSocketSystem says "System default (SSH_AUTH_SOCK)"
+// in the language the app shows.
+func LocalKeysAgentSocketSystem() string {
+	return Catalog.Say("localKeysAgentSocketSystem", nil)
+}
+
+// LocalKeysAgentSocketSystem says "System default (SSH_AUTH_SOCK)"
+// in the language of msgs.
+func (msgs Messages) LocalKeysAgentSocketSystem() string {
+	return Catalog.Format(msgs.locale, "localKeysAgentSocketSystem", nil)
+}
+
+// LocalKeysAgentSocketCustom says "Custom…"
+// in the language the app shows.
+func LocalKeysAgentSocketCustom() string {
+	return Catalog.Say("localKeysAgentSocketCustom", nil)
+}
+
+// LocalKeysAgentSocketCustom says "Custom…"
+// in the language of msgs.
+func (msgs Messages) LocalKeysAgentSocketCustom() string {
+	return Catalog.Format(msgs.locale, "localKeysAgentSocketCustom", nil)
+}
+
+// LocalKeysAgentSocketVariantFlatpak says "Flatpak"
+// in the language the app shows.
+func LocalKeysAgentSocketVariantFlatpak() string {
+	return Catalog.Say("localKeysAgentSocketVariantFlatpak", nil)
+}
+
+// LocalKeysAgentSocketVariantFlatpak says "Flatpak"
+// in the language of msgs.
+func (msgs Messages) LocalKeysAgentSocketVariantFlatpak() string {
+	return Catalog.Format(msgs.locale, "localKeysAgentSocketVariantFlatpak", nil)
+}
+
+// LocalKeysAgentSocketVariantAppStore says "App Store"
+// in the language the app shows.
+func LocalKeysAgentSocketVariantAppStore() string {
+	return Catalog.Say("localKeysAgentSocketVariantAppStore", nil)
+}
+
+// LocalKeysAgentSocketVariantAppStore says "App Store"
+// in the language of msgs.
+func (msgs Messages) LocalKeysAgentSocketVariantAppStore() string {
+	return Catalog.Format(msgs.locale, "localKeysAgentSocketVariantAppStore", nil)
 }
 
 // LocalKeysAgentSocketInvalid says "Enter an absolute path or a path starting with ~/."

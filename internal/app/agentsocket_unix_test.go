@@ -13,6 +13,7 @@ import (
 	"github.com/Licoy/sshyard/internal/assets"
 	"github.com/Licoy/sshyard/internal/session"
 	"github.com/Licoy/sshyard/internal/settings"
+	"github.com/Licoy/sshyard/locales"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
@@ -202,6 +203,120 @@ func TestAgentSocketDraft(t *testing.T) {
 	a.commitAgentSocket()
 	if a.Settings().AgentSocket != "" {
 		t.Fatal("clearing the draft failed to restore the default")
+	}
+}
+
+// presetPath is the path of the built-in preset id on this platform.
+func presetPath(t *testing.T, id string) string {
+	t.Helper()
+	for _, p := range session.AgentSocketPresets() {
+		if p.ID == id {
+			return p.Path
+		}
+	}
+	t.Fatalf("no %s preset on this platform", id)
+	return ""
+}
+
+// TestAgentSocketPresetNames: every built-in preset has a name of its own
+// in every supported language, not its internal ID.
+func TestAgentSocketPresetNames(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans", "zh-Hant", "ko", "ja"} {
+		m := locales.In(lang)
+		if m.LocalKeysAgentSocketSystem() == "" || m.LocalKeysAgentSocketCustom() == "" {
+			t.Fatalf("%s: a select choice has no label", lang)
+		}
+		for _, p := range session.AgentSocketPresets() {
+			if name := agentSocketName(m, p.ID); name == "" || name == p.ID {
+				t.Fatalf("%s: preset %s has no name: %q", lang, p.ID, name)
+			}
+		}
+	}
+}
+
+func TestAgentSocketPresetChoice(t *testing.T) {
+	a, _ := newTestApp(t)
+	preset := presetPath(t, session.AgentSocket1Password)
+	s, changed := a.Settings(), 0
+	tick := func() { changed++ }
+	a.socketEditor.preset = session.AgentSocket1Password
+	a.chooseAgentSocket(&s, tick)
+	if changed != 1 || s.AgentSocket != preset || a.socketEditor.input != preset {
+		t.Fatalf("preset not saved at once: %q, %d", s.AgentSocket, changed)
+	}
+	if err := a.ApplySettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.Settings().AgentSocket; got != preset || a.socketEditor.preset != session.AgentSocket1Password {
+		t.Fatalf("applied %q, preset %q", got, a.socketEditor.preset)
+	}
+	s = a.Settings()
+	a.socketEditor.preset = agentSocketSystem
+	a.chooseAgentSocket(&s, tick)
+	if changed != 2 || s.AgentSocket != "" {
+		t.Fatalf("system default not applied at once: %q, %d", s.AgentSocket, changed)
+	}
+	if err := a.ApplySettings(s); err != nil {
+		t.Fatal(err)
+	}
+	s = a.Settings()
+	a.socketEditor.preset = agentSocketCustom
+	a.chooseAgentSocket(&s, tick)
+	if changed != 2 || s.AgentSocket != "" || a.socketEditor.preset != agentSocketCustom {
+		t.Fatalf("custom changed the setting: %q, %d", s.AgentSocket, changed)
+	}
+}
+
+func TestAgentSocketPresetSync(t *testing.T) {
+	a, _ := newTestApp(t)
+	one := presetPath(t, session.AgentSocket1Password)
+	if a.agentSocketPresetOf("") != agentSocketSystem || a.agentSocketPresetOf(one) != session.AgentSocket1Password ||
+		a.agentSocketPresetOf("~/.elsewhere/agent.sock") != agentSocketCustom {
+		t.Fatal("preset lookup does not match the stored paths")
+	}
+	expanded := filepath.Join(a.homeDir(), strings.TrimPrefix(one, "~/"))
+	// An outside change, as a restore makes, shows the preset its path
+	// names, even when that path is the expanded form, and stores it as
+	// given.
+	setAgentSocket(t, a, expanded)
+	if got := a.socketEditor.preset; got != session.AgentSocket1Password {
+		t.Fatalf("expanded preset path shows %q", got)
+	}
+	if a.Settings().AgentSocket != expanded || a.socketEditor.input != expanded {
+		t.Fatal("an outside path was rewritten")
+	}
+	// A path typed as custom stays custom in this session, also when it
+	// names a built-in socket.
+	s := a.Settings()
+	a.socketEditor.preset = agentSocketCustom
+	a.socketEditor.input = "~/my custom.sock"
+	a.socketEditor.dirty = true
+	if !a.saveAgentSocket(&s) {
+		t.Fatal("custom path was not saved")
+	}
+	if err := a.ApplySettings(s); err != nil {
+		t.Fatal(err)
+	}
+	a.socketEditor.input = expanded
+	a.socketEditor.dirty = true
+	s = a.Settings()
+	if !a.saveAgentSocket(&s) {
+		t.Fatal("custom path equal to a preset was not saved")
+	}
+	if err := a.ApplySettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if a.socketEditor.preset != agentSocketCustom {
+		t.Fatalf("custom jumped to %q", a.socketEditor.preset)
+	}
+	if a.Settings().AgentSocket != expanded {
+		t.Fatal("the custom path was rewritten")
+	}
+	// A fresh session reads the path and shows its preset.
+	a.socketEditor = agentSocketEditor{}
+	a.syncChoices()
+	if a.socketEditor.preset != session.AgentSocket1Password {
+		t.Fatalf("restart shows %q", a.socketEditor.preset)
 	}
 }
 

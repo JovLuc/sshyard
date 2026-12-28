@@ -7,12 +7,49 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
+
+// TestAgentSocketPresets: each platform lists its own built-in agents
+// and every path is a valid setting once ~/ is expanded.
+func TestAgentSocketPresets(t *testing.T) {
+	want := map[string][]AgentSocketPreset{
+		"darwin": {
+			{AgentSocket1Password, "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"},
+			{AgentSocketBitwarden, "~/.bitwarden-ssh-agent.sock"},
+			{AgentSocketBitwardenAppStore, "~/Library/Containers/com.bitwarden.desktop/Data/.bitwarden-ssh-agent.sock"},
+		},
+		"linux": {
+			{AgentSocket1Password, "~/.1password/agent.sock"},
+			{AgentSocketBitwarden, "~/.bitwarden-ssh-agent.sock"},
+			{AgentSocketBitwardenFlatpak, "~/.var/app/com.bitwarden.desktop/data/.bitwarden-ssh-agent.sock"},
+		},
+	}
+	for goos, presets := range want {
+		if got := agentSocketPresets(goos); !slices.Equal(got, presets) {
+			t.Fatalf("%s: %+v, want %+v", goos, got, presets)
+		}
+		seen := map[string]bool{}
+		for _, p := range presets {
+			if p.ID == "" || seen[p.ID] {
+				t.Fatalf("%s: bad or repeated preset %+v", goos, p)
+			}
+			seen[p.ID] = true
+			if !ValidAgentSocket(strings.Replace(p.Path, "~/", "/home/demo/", 1)) {
+				t.Fatalf("%s: %s is not a valid socket path", goos, p.Path)
+			}
+		}
+	}
+	if got := agentSocketPresets("windows"); len(got) != 0 {
+		t.Fatalf("windows presets: %+v", got)
+	}
+}
 
 // silentAgent is an agent that takes the connection and never answers.
 func silentAgent(t *testing.T) {
