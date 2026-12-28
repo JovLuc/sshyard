@@ -134,7 +134,10 @@ func treeGuide(p *ui.Painter, r ui.Rect, tok theme.Tokens, dx float32, first, la
 // groups dropped on it.
 func (a *App) groupMenu(m locales.Messages, tok theme.Tokens, sec ui.Element, g string) {
 	a.contextMenu(sec, func() []menuEntry {
+		hosts := a.groupHosts(g)
 		return []menuEntry{
+			{Icon: icons.Run, Label: m.OpenGroupHosts(), Disabled: len(hosts) == 0 || a.hostBatchBusy(), Do: func() { a.openHosts(hosts) }},
+			menuSep,
 			{Icon: icons.Add, Label: m.NewHostInGroup(), Do: func() {
 				a.openEditor(nil)
 				a.form.group = g
