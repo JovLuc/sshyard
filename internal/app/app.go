@@ -1293,7 +1293,11 @@ func (a *App) openIn(hostID string, kind layout.Kind, at openAt, from *conn, dir
 	if ex := a.singleAt(kind, at); ex != nil {
 		return a.reuseTarget(ex, paneTarget{hostID: hostID, docker: target}, 0)
 	}
-	c, err := a.makeConnIn(hostID, kind, 0, dir)
+	open := paneOpen{dir: dir}
+	if kind == layout.Terminal && a.settings.SplitCurrentDir {
+		open.split = from
+	}
+	c, err := a.makeConnIn(hostID, kind, open)
 	var inUse *serialInUseError
 	if errors.As(err, &inUse) {
 		// A serial port opens once: its pane is the host's terminal.
@@ -1311,13 +1315,16 @@ func (a *App) openIn(hostID string, kind layout.Kind, at openAt, from *conn, dir
 // makeConn builds a pane and registers it. It does not place or start it.
 // An AI pane gets no SSH session.
 func (a *App) makeConn(hostID string, kind layout.Kind, link int) (*conn, error) {
-	return a.makeConnIn(hostID, kind, link, "")
+	return a.makeConnIn(hostID, kind, paneOpen{link: link})
 }
 
-// makeConnIn is makeConn, with dir the folder a terminal starts in: this
-// computer's for a local one, the server's for an SSH one, in place of the
-// host's own and of its tmux session, which has folders of its own.
-func (a *App) makeConnIn(hostID string, kind layout.Kind, link int, dir string) (*conn, error) {
+type paneOpen struct {
+	link  int    // AI pane's linked terminal
+	dir   string // explicit starting folder, overriding the host's folder and tmux
+	split *conn  // source terminal for the first shell only
+}
+
+func (a *App) makeConnIn(hostID string, kind layout.Kind, open paneOpen) (*conn, error) {
 	if !a.ready() {
 		return nil, keychain.ErrLocked
 	}
@@ -1363,7 +1370,7 @@ func (a *App) makeConnIn(hostID string, kind layout.Kind, link int, dir string) 
 		if agentName == "" || !hasSSH(h) {
 			agentName = "builtin"
 		}
-		c.ai = &aiState{agent: agentName, link: link, provider: a.defaultProvider()}
+		c.ai = &aiState{agent: agentName, link: open.link, provider: a.defaultProvider()}
 		a.conns[c.id] = c
 		return c, nil
 	}
@@ -1386,12 +1393,19 @@ func (a *App) makeConnIn(hostID string, kind layout.Kind, link int, dir string) 
 	}
 	if kind == layout.Terminal {
 		opts.Dir = h.TerminalDir
-		if isLocal(h.ID) || dir != "" {
-			opts.Dir = dir
+		if opts.Local || open.dir != "" {
+			opts.Dir = open.dir
+		}
+		var splitDir string
+		if open.split != nil {
+			splitDir = open.split.splitDir(h, cfg.Key)
+		}
+		if opts.Local && splitDir != "" {
+			opts.Dir, opts.LocalDirOnce = splitDir, true
 		}
 		if !opts.Local && !isStream(h) {
-			c.start = &shellStart{host: h.Tmux, dir: opts.Dir, startup: h.Startup}
-			if dir != "" {
+			c.start = &shellStart{host: h.Tmux, dir: opts.Dir, startup: h.Startup, splitDir: splitDir}
+			if open.dir != "" {
 				c.start.host = ""
 			}
 			opts.Start = a.shellStartCmd(c)

@@ -34,8 +34,8 @@ const noReportAfter = 3 * time.Second
 const probeEvery = 2 * time.Second
 
 // probeQuiet is how often it is read, once found, while no Files pane
-// follows it: kept only for the cd back after a reconnect
-// (returnDirWanted). An Enter typed into the shell reads it sooner.
+// follows it: kept for a reconnect or a split. An Enter typed into
+// the shell reads it sooner.
 const probeQuiet = 10 * time.Second
 
 // probeAfterEnter is how soon after an Enter typed into a shell that does
@@ -94,17 +94,21 @@ func (a *App) followCwd() {
 			if tc == nil || tc.kind != layout.Terminal || tc.s == nil {
 				continue
 			}
-			if tc.s.Status().State != session.Connected {
+			st := tc.s.Status()
+			if st.State != session.Connected {
 				tc.up = time.Time{}
-			} else if tc.up.IsZero() {
+				continue
+			}
+			if tc.up.IsZero() {
 				tc.up = now
 			}
-			if d := followDir(tc.s.Term.Cwd()); d != "" && d != tc.cwd && a.cwdOnHost(tc, tc.s.Term.CwdHost()) {
+			dir, host := tc.s.Term.CwdReport()
+			if d := followDir(dir); d != "" && a.cwdOnHost(tc, host) && d != tc.cwd {
 				a.cwdSeq++
 				tc.cwd, tc.cwdSeq = d, a.cwdSeq
-				tc.noteCwd(d, tc.s.Status().Connects)
+				tc.noteCwd(d, st.Connects)
 			}
-			if a.settings.ReturnToFolder && tc.keepsDir() {
+			if (a.settings.ReturnToFolder || a.settings.SplitCurrentDir) && tc.keepsDir() {
 				if wait := a.probeCwd(tc, now, false); wait > 0 {
 					a.wake(wait)
 				}
@@ -190,7 +194,7 @@ func (a *App) probeCwd(tc *conn, now time.Time, follow bool) time.Duration {
 		took := time.Since(start)
 		cancel()
 		a.post(func() {
-			if tc.probeConn != connects || tc.probe != probeRunning {
+			if tc.probeConn != connects || tc.probe != probeRunning || tc.s.Status().Connects != connects {
 				return
 			}
 			tc.probe, tc.probeAt = probeIdle, now

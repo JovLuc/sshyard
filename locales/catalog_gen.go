@@ -2161,6 +2161,54 @@ func (msgs Messages) ReturnToFolderNote() string {
 	return Catalog.Format(msgs.locale, "returnToFolderNote", nil)
 }
 
+// SplitDirectory says "Working directory when splitting a pane"
+// in the language the app shows.
+func SplitDirectory() string {
+	return Catalog.Say("splitDirectory", nil)
+}
+
+// SplitDirectory says "Working directory when splitting a pane"
+// in the language of msgs.
+func (msgs Messages) SplitDirectory() string {
+	return Catalog.Format(msgs.locale, "splitDirectory", nil)
+}
+
+// SplitHostDirectory says "Host default directory"
+// in the language the app shows.
+func SplitHostDirectory() string {
+	return Catalog.Say("splitHostDirectory", nil)
+}
+
+// SplitHostDirectory says "Host default directory"
+// in the language of msgs.
+func (msgs Messages) SplitHostDirectory() string {
+	return Catalog.Format(msgs.locale, "splitHostDirectory", nil)
+}
+
+// SplitCurrentDirectory says "Follow current directory"
+// in the language the app shows.
+func SplitCurrentDirectory() string {
+	return Catalog.Say("splitCurrentDirectory", nil)
+}
+
+// SplitCurrentDirectory says "Follow current directory"
+// in the language of msgs.
+func (msgs Messages) SplitCurrentDirectory() string {
+	return Catalog.Format(msgs.locale, "splitCurrentDirectory", nil)
+}
+
+// SplitDirectoryNote says "If the current directory is unavailable, the new pane uses the host’s default directory."
+// in the language the app shows.
+func SplitDirectoryNote() string {
+	return Catalog.Say("splitDirectoryNote", nil)
+}
+
+// SplitDirectoryNote says "If the current directory is unavailable, the new pane uses the host’s default directory."
+// in the language of msgs.
+func (msgs Messages) SplitDirectoryNote() string {
+	return Catalog.Format(msgs.locale, "splitDirectoryNote", nil)
+}
+
 // ExitClose says "When the shell exits"
 // in the language the app shows.
 func ExitClose() string {

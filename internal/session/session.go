@@ -82,6 +82,8 @@ type Options struct {
 	// the home folder; for a local shell, its working folder, empty for
 	// the user's home folder.
 	Dir string
+	// LocalDirOnce applies Dir only to the first local shell of a split.
+	LocalDirOnce bool
 	// Start, when set, is asked each time an SSH shell starts for a
 	// command to type after the cd to Dir, as an attach to a tmux
 	// session; "" types none. It may take its time, and run commands on

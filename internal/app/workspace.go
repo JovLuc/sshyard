@@ -207,7 +207,12 @@ func (a *App) SplitFocused(edge layout.Edge) {
 	if t == nil || cn == nil {
 		return
 	}
-	a.Connect(cn.host.ID, openAt{pane: t.Focus, edge: edge})
+	at := openAt{pane: t.Focus, edge: edge}
+	if _, err := a.open(cn.host.ID, layout.Terminal, at, cn); err != nil {
+		a.toast(func(m locales.Messages) ui.Toast {
+			return ui.Toast{Title: m.ErrGeneric(err.Error()), Type: "error"}
+		})
+	}
 }
 
 // CloseFocused closes the focused pane.

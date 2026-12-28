@@ -817,6 +817,19 @@ func (a *App) prefTerminal(m locales.Messages, tok theme.Tokens, s *settings.Set
 				s.ReturnToFolder, *changed = on, true
 			})
 		})
+		g.row(m.SplitDirectory(), m.SplitDirectoryNote(), func() {
+			names := []string{m.SplitHostDirectory(), m.SplitCurrentDirectory()}
+			var cur string
+			linked(&cur, func() string {
+				if s.SplitCurrentDir {
+					return names[1]
+				}
+				return names[0]
+			})
+			formSelect(&cur, names).Label(m.SplitDirectory()).Style(style.Width(220)).OnChange(func() {
+				s.SplitCurrentDir, *changed = cur == names[1], true
+			})
+		})
 		g.row(m.TermType(), m.TermTypeNote(), func() {
 			a.termTypeRow(m, tok, s, changed)
 		})

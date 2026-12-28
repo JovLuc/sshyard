@@ -119,6 +119,7 @@ var settingEntries = []settingEntry{
 	{prefTerminal, locales.Messages.AutoReconnect, nil},
 	{prefTerminal, locales.Messages.ExitClose, locales.Messages.ExitCloseNote},
 	{prefTerminal, locales.Messages.ReturnToFolder, locales.Messages.ReturnToFolderNote},
+	{prefTerminal, locales.Messages.SplitDirectory, locales.Messages.SplitDirectoryNote},
 	{prefTerminal, locales.Messages.TermType, locales.Messages.TermTypeNote},
 	{prefTerminal, locales.Messages.ClipboardSection, nil},
 	{prefTerminal, locales.Messages.RightClick, locales.Messages.RightClickNote},
