@@ -193,6 +193,9 @@ func (a *App) frameWork(w *winState) {
 	}
 	if w == a.main {
 		a.commitAgentSocket()
+		if wait := a.advanceHostBatch(c.Now()); wait > 0 {
+			a.wake(wait)
+		}
 	}
 	a.commitMetricsMount()
 	a.syncMetrics()
@@ -329,6 +332,7 @@ func (a *App) sheetViews(m locales.Messages, tok theme.Tokens) {
 	a.editorView(m)
 	a.groupView(m)
 	a.multiSelectView(m)
+	a.hostBatchView(m)
 	a.tabRenameView(m)
 	a.snippetSheets(m)
 	a.credView(m)

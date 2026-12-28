@@ -302,12 +302,9 @@ func (a *App) deleteHosts(ids []string) error {
 }
 
 // multiSelectBar is the toolbar while choosing several: a check box
-// checking all, how many are checked, then measuring, moving and deleting
-// them, and leaving.
+// checking all, how many are checked, then the actions and leaving.
 func (a *App) multiSelectBar(m locales.Messages, tok theme.Tokens) {
-	hosts := func() []assets.Host { v, _, _ := a.picked(); return v }
-	groups := func() []string { _, v, _ := a.picked(); return v }
-	n := func() int { return len(hosts()) + len(groups()) }
+	n := func() int { hosts, groups, _ := a.picked(); return len(hosts) + len(groups) }
 	all := func() pickState {
 		all := pickNone
 		switch {
@@ -320,20 +317,40 @@ func (a *App) multiSelectBar(m locales.Messages, tok theme.Tokens) {
 	}
 	pickBox(m.SelectAll(), all, a.pickAll)
 	ui.Text(val(func() string { return m.SelectedCount(strconv.Itoa(n())) })).Style(s.FontSize(theme.Footnote), s.TextColor(tok.TextMuted), s.SingleLine(true), s.Grow(1), s.Shrink(1), s.MinWidth(0))
+	anew(func() bool { return a.sbWidth < theme.Space(50) }, func(narrow bool) {
+		size := float32(Small)
+		if narrow {
+			size = Tiny
+		}
+		ui.Row().Style(s.Gap(theme.Space(0.5)), s.Align(s.Center)).Children(func() {
+			a.multiSelectActions(m, size, n)
+		})
+	})
+}
+
+func (a *App) multiSelectActions(m locales.Messages, size float32, n func() int) {
+	hosts := func() []assets.Host { v, _, _ := a.picked(); return v }
 	liveIconButton(func() IconButton {
-		return IconButton{Icon: icons.TestLatency, Label: m.TestLatency(), Disabled: !a.pickedPingable() || a.pinging()}
+		return IconButton{Icon: icons.Run, Size: size, Label: m.OpenSelectedHosts(), Disabled: len(hosts()) == 0 || a.hostBatchBusy()}
+	}, func() {
+		a.openHosts(hosts())
+	})
+	liveIconButton(func() IconButton {
+		return IconButton{Icon: icons.TestLatency, Size: size, Label: m.TestLatency(), Disabled: !a.pickedPingable() || a.pinging()}
 	}, func() {
 		a.PingPicked()
 	})
-	a.menuButton("pickmove", func() IconButton { return IconButton{Icon: icons.MoveTo, Label: m.MoveToGroup(), Disabled: n() == 0} }, func() []menuEntry {
+	a.menuButton("pickmove", func() IconButton {
+		return IconButton{Icon: icons.MoveTo, Size: size, Label: m.MoveToGroup(), Disabled: n() == 0}
+	}, func() []menuEntry {
 		return a.movePickedEntries(m)
 	})
 	liveIconButton(func() IconButton {
-		return IconButton{Icon: icons.Delete, Label: m.DeleteSelected(), Danger: true, Disabled: n() == 0}
+		return IconButton{Icon: icons.Delete, Size: size, Label: m.DeleteSelected(), Danger: true, Disabled: n() == 0}
 	}, func() {
 		a.multi.deleting = true
 	})
-	IconButton{Icon: icons.Close, Label: m.CloseMultiSelect()}.Show(func() {
+	IconButton{Icon: icons.Close, Size: size, Label: m.CloseMultiSelect()}.Show(func() {
 		a.CloseMultiSelect()
 	})
 }

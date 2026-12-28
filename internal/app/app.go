@@ -462,6 +462,7 @@ type App struct {
 	ping pingState
 	// multi is the sidebar choosing several hosts and groups
 	multi       multiSelect
+	opening     hostBatch
 	sections    map[string]*bool
 	locate      hostLocate // the host revealed in the sidebar, blinking
 	form        *hostForm

@@ -3037,6 +3037,54 @@ func (msgs Messages) SelectedCount(count string) string {
 	return Catalog.Format(msgs.locale, "selectedCount", map[string]any{"count": count})
 }
 
+// OpenGroupHosts says "Connect all hosts (including subgroups)"
+// in the language the app shows.
+func OpenGroupHosts() string {
+	return Catalog.Say("openGroupHosts", nil)
+}
+
+// OpenGroupHosts says "Connect all hosts (including subgroups)"
+// in the language of msgs.
+func (msgs Messages) OpenGroupHosts() string {
+	return Catalog.Format(msgs.locale, "openGroupHosts", nil)
+}
+
+// OpenSelectedHosts says "Connect selected hosts"
+// in the language the app shows.
+func OpenSelectedHosts() string {
+	return Catalog.Say("openSelectedHosts", nil)
+}
+
+// OpenSelectedHosts says "Connect selected hosts"
+// in the language of msgs.
+func (msgs Messages) OpenSelectedHosts() string {
+	return Catalog.Format(msgs.locale, "openSelectedHosts", nil)
+}
+
+// OpenHostsConfirm says "Connect to {hosts}? Any configured pre-connect and startup commands will run as usual."
+// in the language the app shows.
+func OpenHostsConfirm(hosts string) string {
+	return Catalog.Say("openHostsConfirm", map[string]any{"hosts": hosts})
+}
+
+// OpenHostsConfirm says "Connect to {hosts}? Any configured pre-connect and startup commands will run as usual."
+// in the language of msgs.
+func (msgs Messages) OpenHostsConfirm(hosts string) string {
+	return Catalog.Format(msgs.locale, "openHostsConfirm", map[string]any{"hosts": hosts})
+}
+
+// OpenHostChanged says "Skipped {name} because the host was changed or deleted."
+// in the language the app shows.
+func OpenHostChanged(name string) string {
+	return Catalog.Say("openHostChanged", map[string]any{"name": name})
+}
+
+// OpenHostChanged says "Skipped {name} because the host was changed or deleted."
+// in the language of msgs.
+func (msgs Messages) OpenHostChanged(name string) string {
+	return Catalog.Format(msgs.locale, "openHostChanged", map[string]any{"name": name})
+}
+
 // DeleteSelected says "Delete selected"
 // in the language the app shows.
 func DeleteSelected() string {
