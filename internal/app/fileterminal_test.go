@@ -29,7 +29,13 @@ func TestTerminalFolder(t *testing.T) {
 // folderShell connects a Files pane and a plain shell to a shared SSH server.
 func folderShell(t *testing.T) (*App, *ui.Tester, *conn, *conn, *scriptShell) {
 	t.Helper()
+	return folderShellOn(t, nil)
+}
+
+func folderShellOn(t *testing.T, exec func(ssh.Channel, string) int) (*App, *ui.Tester, *conn, *conn, *scriptShell) {
+	t.Helper()
 	srv, shell := startScript(t, "")
+	srv.Exec = exec
 	srv.Shell = func(ch ssh.Channel, pty sshtest.PTY, resize <-chan sshtest.PTY) int {
 		if _, err := io.WriteString(ch, "root@box:~# "); err != nil {
 			return 1

@@ -7921,6 +7921,78 @@ func (msgs Messages) FollowTerminal() string {
 	return Catalog.Format(msgs.locale, "followTerminal", nil)
 }
 
+// FollowMode says "Folder following"
+// in the language the app shows.
+func FollowMode() string {
+	return Catalog.Say("followMode", nil)
+}
+
+// FollowMode says "Folder following"
+// in the language of msgs.
+func (msgs Messages) FollowMode() string {
+	return Catalog.Format(msgs.locale, "followMode", nil)
+}
+
+// FollowOff says "Off"
+// in the language the app shows.
+func FollowOff() string {
+	return Catalog.Say("followOff", nil)
+}
+
+// FollowOff says "Off"
+// in the language of msgs.
+func (msgs Messages) FollowOff() string {
+	return Catalog.Format(msgs.locale, "followOff", nil)
+}
+
+// FollowFromTerminal says "Terminal → Files"
+// in the language the app shows.
+func FollowFromTerminal() string {
+	return Catalog.Say("followFromTerminal", nil)
+}
+
+// FollowFromTerminal says "Terminal → Files"
+// in the language of msgs.
+func (msgs Messages) FollowFromTerminal() string {
+	return Catalog.Format(msgs.locale, "followFromTerminal", nil)
+}
+
+// FollowBoth says "Two-way"
+// in the language the app shows.
+func FollowBoth() string {
+	return Catalog.Say("followBoth", nil)
+}
+
+// FollowBoth says "Two-way"
+// in the language of msgs.
+func (msgs Messages) FollowBoth() string {
+	return Catalog.Format(msgs.locale, "followBoth", nil)
+}
+
+// FollowBothHint says "Changing a remote folder runs cd only if the Linux server confirms an idle shell and its input line is empty."
+// in the language the app shows.
+func FollowBothHint() string {
+	return Catalog.Say("followBothHint", nil)
+}
+
+// FollowBothHint says "Changing a remote folder runs cd only if the Linux server confirms an idle shell and its input line is empty."
+// in the language of msgs.
+func (msgs Messages) FollowBothHint() string {
+	return Catalog.Format(msgs.locale, "followBothHint", nil)
+}
+
+// FollowNeedsTerminal says "Open an SSH terminal for this host in the same tab."
+// in the language the app shows.
+func FollowNeedsTerminal() string {
+	return Catalog.Say("followNeedsTerminal", nil)
+}
+
+// FollowNeedsTerminal says "Open an SSH terminal for this host in the same tab."
+// in the language of msgs.
+func (msgs Messages) FollowNeedsTerminal() string {
+	return Catalog.Format(msgs.locale, "followNeedsTerminal", nil)
+}
+
 // FollowNoReport says "This shell doesn’t report its folder, so Files can’t follow it."
 // in the language the app shows.
 func FollowNoReport() string {
@@ -7957,13 +8029,13 @@ func (msgs Messages) CopySnippet() string {
 	return Catalog.Format(msgs.locale, "copySnippet", nil)
 }
 
-// HostCwdFollowHint says "Files panes in the terminal’s tab go to its folder whenever the shell reports one."
+// HostCwdFollowHint says "Files follows the terminal’s folder in the same tab. Choose two-way following from the arrow next to Follow termina…"
 // in the language the app shows.
 func HostCwdFollowHint() string {
 	return Catalog.Say("hostCwdFollowHint", nil)
 }
 
-// HostCwdFollowHint says "Files panes in the terminal’s tab go to its folder whenever the shell reports one."
+// HostCwdFollowHint says "Files follows the terminal’s folder in the same tab. Choose two-way following from the arrow next to Follow termina…"
 // in the language of msgs.
 func (msgs Messages) HostCwdFollowHint() string {
 	return Catalog.Format(msgs.locale, "hostCwdFollowHint", nil)

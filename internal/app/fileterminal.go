@@ -63,7 +63,7 @@ func (a *App) folderTerminals(fc *conn) []folderTerminal {
 }
 
 func (a *App) canOpenFolder(fc *conn, target folderTerminal) bool {
-	if a.appLocked() || a.ws.ActiveTab() != target.tab {
+	if a.appLocked() || a.page != pageWorkspace || a.ws.ActiveTab() != target.tab {
 		return false
 	}
 	return slices.Contains(a.folderTerminals(fc), target)
