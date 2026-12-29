@@ -7897,6 +7897,18 @@ func (msgs Messages) EditorNoFile() string {
 	return Catalog.Format(msgs.locale, "editorNoFile", nil)
 }
 
+// OpenInCurrentTerminal says "Open in Current Terminal"
+// in the language the app shows.
+func OpenInCurrentTerminal() string {
+	return Catalog.Say("openInCurrentTerminal", nil)
+}
+
+// OpenInCurrentTerminal says "Open in Current Terminal"
+// in the language of msgs.
+func (msgs Messages) OpenInCurrentTerminal() string {
+	return Catalog.Format(msgs.locale, "openInCurrentTerminal", nil)
+}
+
 // FollowTerminal says "Follow terminal"
 // in the language the app shows.
 func FollowTerminal() string {

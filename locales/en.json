@@ -655,6 +655,7 @@
   "editorUnsavedManyTitle": "Save changes to {count, plural, one {# file} other {# files}}?",
   "saveAll": "Save All",
   "editorNoFile": "Double-click a file in the folders to open it.",
+  "openInCurrentTerminal": "Open in Current Terminal",
   "followTerminal": "Follow terminal",
   "followNoReport": "This shell doesn’t report its folder, so Files can’t follow it.",
   "followSlow": "Following is slow over this connection. It’s faster if the shell reports its folder.",

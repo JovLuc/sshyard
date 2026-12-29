@@ -655,6 +655,7 @@
   "editorUnsavedManyTitle": "{count, plural, other {#個のファイル}}への変更を保存しますか？",
   "saveAll": "すべて保存",
   "editorNoFile": "フォルダー内のファイルをダブルクリックして開きます。",
+  "openInCurrentTerminal": "現在のターミナルで開く",
   "followTerminal": "ターミナルに追従",
   "followNoReport": "このシェルは現在のフォルダーを通知しないため、ファイルを追従できません。",
   "followSlow": "接続が遅いため、ファイルの追従に時間がかかります。シェルが現在のフォルダーを通知すると、より速く追従できます。",
