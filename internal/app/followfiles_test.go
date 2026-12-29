@@ -178,6 +178,19 @@ func TestFollowFilesPromptChanged(t *testing.T) {
 	check(false)
 }
 
+func TestFollowingRequiresFilesState(t *testing.T) {
+	a, _ := newTestApp(t)
+	fc := &conn{kind: layout.Files}
+	fc.host.CwdFollow = true
+	if a.following(fc) {
+		t.Fatal("pane without Files state follows a terminal")
+	}
+	fc.fs = &filesState{}
+	if !a.following(fc) {
+		t.Fatal("Files pane did not follow while waiting for SFTP")
+	}
+}
+
 func TestFollowFilesBinding(t *testing.T) {
 	a, tt, fc, tc, _ := folderShell(t)
 	_, node := a.ws.Locate(tc.id)
