@@ -31741,6 +31741,114 @@ func (msgs Messages) ExternalEditsEmpty() string {
 	return Catalog.Format(msgs.locale, "externalEditsEmpty", nil)
 }
 
+// ExtSyncedCount says "Synced ({count})"
+// in the language the app shows.
+func ExtSyncedCount(count string) string {
+	return Catalog.Say("extSyncedCount", map[string]any{"count": count})
+}
+
+// ExtSyncedCount says "Synced ({count})"
+// in the language of msgs.
+func (msgs Messages) ExtSyncedCount(count string) string {
+	return Catalog.Format(msgs.locale, "extSyncedCount", map[string]any{"count": count})
+}
+
+// ExtShowSynced says "Show synced files"
+// in the language the app shows.
+func ExtShowSynced() string {
+	return Catalog.Say("extShowSynced", nil)
+}
+
+// ExtShowSynced says "Show synced files"
+// in the language of msgs.
+func (msgs Messages) ExtShowSynced() string {
+	return Catalog.Format(msgs.locale, "extShowSynced", nil)
+}
+
+// ExtHideSynced says "Hide synced files"
+// in the language the app shows.
+func ExtHideSynced() string {
+	return Catalog.Say("extHideSynced", nil)
+}
+
+// ExtHideSynced says "Hide synced files"
+// in the language of msgs.
+func (msgs Messages) ExtHideSynced() string {
+	return Catalog.Format(msgs.locale, "extHideSynced", nil)
+}
+
+// ExtStateSkipped says "Upload skipped"
+// in the language the app shows.
+func ExtStateSkipped() string {
+	return Catalog.Say("extStateSkipped", nil)
+}
+
+// ExtStateSkipped says "Upload skipped"
+// in the language of msgs.
+func (msgs Messages) ExtStateSkipped() string {
+	return Catalog.Format(msgs.locale, "extStateSkipped", nil)
+}
+
+// ExtStopSynced says "Stop Tracking Synced Files"
+// in the language the app shows.
+func ExtStopSynced() string {
+	return Catalog.Say("extStopSynced", nil)
+}
+
+// ExtStopSynced says "Stop Tracking Synced Files"
+// in the language of msgs.
+func (msgs Messages) ExtStopSynced() string {
+	return Catalog.Format(msgs.locale, "extStopSynced", nil)
+}
+
+// ExtStopSyncedTitle says "Stop tracking synced files ({count})?"
+// in the language the app shows.
+func ExtStopSyncedTitle(count string) string {
+	return Catalog.Say("extStopSyncedTitle", map[string]any{"count": count})
+}
+
+// ExtStopSyncedTitle says "Stop tracking synced files ({count})?"
+// in the language of msgs.
+func (msgs Messages) ExtStopSyncedTitle(count string) string {
+	return Catalog.Format(msgs.locale, "extStopSyncedTitle", map[string]any{"count": count})
+}
+
+// ExtStopSyncedMessage says "Close these files in your editor first. SSHYard will delete their local copies and stop uploading future saves. Files…"
+// in the language the app shows.
+func ExtStopSyncedMessage() string {
+	return Catalog.Say("extStopSyncedMessage", nil)
+}
+
+// ExtStopSyncedMessage says "Close these files in your editor first. SSHYard will delete their local copies and stop uploading future saves. Files…"
+// in the language of msgs.
+func (msgs Messages) ExtStopSyncedMessage() string {
+	return Catalog.Format(msgs.locale, "extStopSyncedMessage", nil)
+}
+
+// ExtStopSyncedResult says "Stopped tracking {stopped}, skipped {skipped}"
+// in the language the app shows.
+func ExtStopSyncedResult(stopped string, skipped string) string {
+	return Catalog.Say("extStopSyncedResult", map[string]any{"stopped": stopped, "skipped": skipped})
+}
+
+// ExtStopSyncedResult says "Stopped tracking {stopped}, skipped {skipped}"
+// in the language of msgs.
+func (msgs Messages) ExtStopSyncedResult(stopped string, skipped string) string {
+	return Catalog.Format(msgs.locale, "extStopSyncedResult", map[string]any{"stopped": stopped, "skipped": skipped})
+}
+
+// ExtStopFailed says "Could not stop tracking “{name}”. {detail}"
+// in the language the app shows.
+func ExtStopFailed(name string, detail string) string {
+	return Catalog.Say("extStopFailed", map[string]any{"name": name, "detail": detail})
+}
+
+// ExtStopFailed says "Could not stop tracking “{name}”. {detail}"
+// in the language of msgs.
+func (msgs Messages) ExtStopFailed(name string, detail string) string {
+	return Catalog.Format(msgs.locale, "extStopFailed", map[string]any{"name": name, "detail": detail})
+}
+
 // ExtStateOpening says "Opening…"
 // in the language the app shows.
 func ExtStateOpening() string {
