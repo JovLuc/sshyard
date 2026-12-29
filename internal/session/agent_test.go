@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -16,8 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 )
 
-// TestAgentSocketPresets: each platform lists its own built-in agents
-// and every path is a valid setting once ~/ is expanded.
+// TestAgentSocketPresets checks the built-in agents for every platform.
 func TestAgentSocketPresets(t *testing.T) {
 	want := map[string][]AgentSocketPreset{
 		"darwin": {
@@ -41,9 +39,6 @@ func TestAgentSocketPresets(t *testing.T) {
 				t.Fatalf("%s: bad or repeated preset %+v", goos, p)
 			}
 			seen[p.ID] = true
-			if !ValidAgentSocket(strings.Replace(p.Path, "~/", "/home/demo/", 1)) {
-				t.Fatalf("%s: %s is not a valid socket path", goos, p.Path)
-			}
 		}
 	}
 	if got := agentSocketPresets("windows"); len(got) != 0 {

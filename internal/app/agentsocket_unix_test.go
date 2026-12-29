@@ -267,6 +267,73 @@ func TestAgentSocketPresetChoice(t *testing.T) {
 	}
 }
 
+func TestAgentSocketPresetSaveFailure(t *testing.T) {
+	a, _ := newTestApp(t)
+	dir := a.p.DataDir
+	file := filepath.Join(dir, "settings.json")
+	for _, tc := range []struct{ current, choose string }{
+		{"", session.AgentSocket1Password},
+		{presetPath(t, session.AgentSocket1Password), agentSocketSystem},
+		{"/custom.sock", session.AgentSocketBitwarden},
+	} {
+		setAgentSocket(t, a, tc.current)
+		before := a.socketEditor
+		key, path := a.agentConnection("host")
+		s := a.Settings()
+		changed := false
+		a.socketEditor.preset = tc.choose
+		a.chooseAgentSocket(&s, func() { changed = true })
+		if !changed || s.AgentSocket == tc.current {
+			t.Fatalf("choice %q did not change the draft", tc.choose)
+		}
+		// Using a file as the data directory forces the write to fail.
+		a.p.DataDir = file
+		err := a.ApplySettings(s)
+		a.p.DataDir = dir
+		if err == nil || a.Settings().AgentSocket != tc.current || a.socketEditor != before {
+			t.Fatalf("failed choice %q: %v, setting %q, editor %+v, want %+v", tc.choose, err, a.Settings().AgentSocket, a.socketEditor, before)
+		}
+		if k, p := a.agentConnection("host"); k != key || p != path {
+			t.Fatal("failed choice changed the connection key or socket")
+		}
+	}
+}
+
+func TestAgentSocketCustomSaveFailure(t *testing.T) {
+	a, _ := newTestApp(t)
+	setAgentSocket(t, a, "/original.sock")
+	dir := a.p.DataDir
+	a.p.DataDir = filepath.Join(dir, "settings.json")
+	defer func() { a.p.DataDir = dir }()
+	// A failed save keeps a pending custom edit, including an invalid
+	// one when a different preference is what triggered the save.
+	for _, path := range []string{"relative", presetPath(t, session.AgentSocket1Password)} {
+		before := agentSocketEditor{preset: agentSocketCustom, input: path, dirty: true}
+		a.socketEditor = before
+		s := a.Settings()
+		s.LocalKeys = !s.LocalKeys
+		a.saveAgentSocket(&s)
+		if err := a.ApplySettings(s); err == nil || a.socketEditor != before || a.Settings().AgentSocket != "/original.sock" {
+			t.Fatalf("failed save with custom draft %q: %v, editor %+v", path, err, a.socketEditor)
+		}
+	}
+}
+
+func TestAgentSocketPresetInvalidHome(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.p.HomeDir = "relative"
+	setAgentSocket(t, a, "/original.sock")
+	s, before := a.Settings(), a.socketEditor
+	a.socketEditor.preset = session.AgentSocket1Password
+	a.chooseAgentSocket(&s, func() { t.Fatal("unexpanded preset submitted") })
+	if a.socketEditor != before || s.AgentSocket != before.input {
+		t.Fatalf("unexpanded preset left draft %q, editor %+v", s.AgentSocket, a.socketEditor)
+	}
+	if a.agentSocketPresetOf(presetPath(t, session.AgentSocket1Password)) != agentSocketCustom {
+		t.Fatal("unexpanded saved path matched a preset")
+	}
+}
+
 func TestAgentSocketPresetSync(t *testing.T) {
 	a, _ := newTestApp(t)
 	one := presetPath(t, session.AgentSocket1Password)

@@ -164,6 +164,9 @@ func (a *App) agentSocketPresetOf(path string) string {
 		return agentSocketSystem
 	}
 	expanded := a.agentPath(path)
+	if !session.ValidAgentSocket(expanded) {
+		return agentSocketCustom
+	}
 	for _, p := range session.AgentSocketPresets() {
 		if a.agentPath(p.Path) == expanded {
 			return p.ID
@@ -202,12 +205,25 @@ func (a *App) chooseAgentSocket(s *settings.Settings, changed func()) {
 	path := ""
 	if e.preset != agentSocketSystem {
 		path = agentSocketPresetPath(e.preset)
+		if path == "" || !session.ValidAgentSocket(a.agentPath(path)) {
+			a.resetAgentSocketEditor(s.AgentSocket)
+			a.toast(func(m locales.Messages) ui.Toast {
+				return ui.Toast{Title: m.LocalKeysAgentSocketInvalid(), Type: "error"}
+			})
+			return
+		}
 	}
 	e.focused = false
 	e.input, e.dirty = path, true
 	if a.saveAgentSocket(s) {
 		changed()
 	}
+}
+
+func (a *App) resetAgentSocketEditor(path string) {
+	e := &a.socketEditor
+	e.input, e.dirty = path, false
+	e.preset = a.agentSocketPresetOf(path)
 }
 
 func (a *App) syncAgentSocket() {
@@ -219,8 +235,7 @@ func (a *App) syncAgentSocket() {
 			// A change from outside the editor (a restore, another
 			// window) shows the new value; the editor's own save
 			// keeps its choice, so custom stays custom.
-			e.input, e.dirty = a.settings.AgentSocket, false
-			e.preset = a.agentSocketPresetOf(a.settings.AgentSocket)
+			a.resetAgentSocketEditor(a.settings.AgentSocket)
 		} else {
 			e.dirty = false
 		}
