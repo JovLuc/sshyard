@@ -45,7 +45,7 @@ func (f *Filter) Skip(rel string, isDir bool) (bool, error) {
 	if !f.opts.IgnoreSystemFiles && !f.opts.UseGitignore {
 		return false, nil
 	}
-	if !filepath.IsLocal(filepath.FromSlash(rel)) || path.Clean(rel) != rel {
+	if !fs.ValidPath(rel) || strings.ContainsRune(rel, '\\') {
 		return false, &fs.PathError{Op: "filter", Path: rel, Err: fs.ErrInvalid}
 	}
 	set, err := f.directory(path.Dir(rel))
@@ -86,7 +86,7 @@ func (f *Filter) directory(dir string) (*ruleSet, error) {
 		}
 		set.parent, set.prefix = parent, dir+"/"
 	}
-	if f.opts.UseGitignore {
+	if f.opts.UseGitignore && (dir == "." || filepath.IsLocal(filepath.FromSlash(dir))) {
 		var err error
 		set.rules, err = readPatterns(filepath.Join(f.root, filepath.FromSlash(dir), ".gitignore"))
 		if err != nil {

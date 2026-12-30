@@ -21,13 +21,15 @@ import (
 	"github.com/Licoy/sshyard/internal/mcp"
 	"github.com/Licoy/sshyard/internal/session"
 	"github.com/Licoy/sshyard/internal/settings"
+	"github.com/Licoy/sshyard/internal/sftpsvc"
 	"golang.org/x/crypto/ssh"
 )
 
 // mcpState is the agents' server (open API, MCP and skill) and the SSH
 // connections agents opened through it. srv, err, token and skill belong
-// to the UI thread; the host allowlist policy, active dials and sessions,
-// which the tools read or change on the server's goroutines, are under mu.
+// to the UI thread; the host allowlist policy, transfer options, active dials
+// and sessions, which the tools read or change on the server's goroutines, are
+// under mu.
 type mcpState struct {
 	srv   *mcp.Server
 	err   error
@@ -47,6 +49,8 @@ type mcpState struct {
 	life       context.Context
 	cancel     context.CancelFunc
 	work       sync.WaitGroup
+
+	transferOpts sftpsvc.TransferOptions
 }
 
 // mcpDial tracks an in-flight connect attempt so policy revocation or host
@@ -148,9 +152,10 @@ func (a *App) stopMCP() {
 // waitMCP is the final app-close barrier, after stopMCP has cancelled work.
 func (a *App) waitMCP() { a.mcp.work.Wait() }
 
-// syncMCPHosts publishes the host allowlist from s for MCP tool goroutines,
-// evicting active sessions and cancelling in-flight dials for any host no
-// longer allowed without restarting the listener or interrupting allowed hosts.
+// syncMCPHosts publishes the host allowlist and transfer options from s for
+// MCP tool goroutines, evicting active sessions and cancelling in-flight dials
+// for any host no longer allowed without restarting the listener or
+// interrupting allowed hosts.
 func (a *App) syncMCPHosts(s settings.Settings) {
 	var allowed map[string]struct{}
 	if len(s.MCPAllowedHosts) > 0 {
@@ -159,10 +164,15 @@ func (a *App) syncMCPHosts(s settings.Settings) {
 			allowed[id] = struct{}{}
 		}
 	}
+	opts := sftpsvc.TransferOptions{Filter: s.UploadFilterOptions()}
+	if mode, ok := s.UploadMode(); ok {
+		opts.UploadMode = &mode
+	}
 	var dropped []*mcpSession
 	a.mcp.mu.Lock()
 	a.mcp.allowlist = s.MCPAllowlist
 	a.mcp.allowed = allowed
+	a.mcp.transferOpts = opts
 	if a.mcp.allowlist {
 		if len(a.mcp.sessions) > 0 {
 			kept := a.mcp.sessions[:0]
@@ -211,6 +221,12 @@ func (a *App) mcpPolicy() (bool, map[string]struct{}) {
 	a.mcp.mu.Lock()
 	defer a.mcp.mu.Unlock()
 	return a.mcp.allowlist, a.mcp.allowed
+}
+
+func (a *App) mcpTransferOptions() sftpsvc.TransferOptions {
+	a.mcp.mu.Lock()
+	defer a.mcp.mu.Unlock()
+	return a.mcp.transferOpts
 }
 
 // dropMCPHost closes any active MCP sessions and cancels in-flight dials for
@@ -351,7 +367,7 @@ func (a *App) mcpSession(id string) (*mcpSession, error) {
 	return nil, fmt.Errorf("no session %q; call connect first", id)
 }
 
-const mcpInstructions = "SSHYard holds the user's saved SSH hosts. Call list_groups or list_hosts to find a host, connect with its id to get a session_id, then run_command on that session and disconnect when done. Passwords, keys and passphrases are never revealed; a host that needs one typed is refused. Every command runs on a real server: prefer read-only commands and ask the user before anything destructive."
+const mcpInstructions = "SSHYard holds the user's saved SSH hosts. Call list_groups or list_hosts to find a host, connect with its id to get a session_id, then run_command, upload, download or sync on that session and disconnect when done. Passwords, keys and passphrases are never revealed; a host that needs one typed is refused. Every command and transfer runs on a real server: prefer read-only operations and ask the user before anything destructive."
 
 func schema(props string, required ...string) json.RawMessage {
 	req, _ := json.Marshal(required)
@@ -396,7 +412,7 @@ func (a *App) mcpHandler(token string) *mcp.Handler {
 			},
 			{
 				Name:        "connect",
-				Description: "Open an SSH connection to a saved host with the credentials saved in SSHYard, which are never revealed. Returns a session_id for run_command. Fails if the host needs a password or passphrase typed, or its host key is not trusted yet.",
+				Description: "Open an SSH connection to a saved host with the credentials saved in SSHYard, which are never revealed. Returns a session_id for run_command, upload, download and sync. Fails if the host needs a password or passphrase typed, or its host key is not trusted yet.",
 				Schema:      schema(`"host_id":{"type":"string","description":"The id from list_hosts"}`, "host_id"),
 				Call: func(ctx context.Context, raw json.RawMessage) (string, error) {
 					request := ctx
@@ -421,6 +437,34 @@ func (a *App) mcpHandler(token string) *mcp.Handler {
 					`"cwd":{"type":"string","description":"Remote working directory; empty keeps the login directory"},`+
 					`"timeout_seconds":{"type":"integer","minimum":5,"maximum":1800,"description":"Default 60"}`, "session_id", "command"),
 				Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return a.mcpRun(ctx, raw, aud) },
+			},
+			{
+				Name:        "upload",
+				Description: "Upload a local file or directory to a connected host (scp semantics: if remote_path is an existing directory, the source keeps its name inside it; otherwise remote_path is the final path and its parent must exist). local_path is resolved on the machine running SSHYard; cross-machine calls are not supported and missing local paths return `local source path \"<path>\" does not exist`.",
+				Schema: schema(`"session_id":{"type":"string"},`+
+					`"local_path":{"type":"string","description":"Local file or directory path on the machine running SSHYard"},`+
+					`"remote_path":{"type":"string","description":"Remote destination file or directory path"},`+
+					`"timeout_seconds":{"type":"integer","minimum":5,"maximum":1800,"description":"Default 300"}`, "session_id", "local_path", "remote_path"),
+				Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return a.mcpUpload(ctx, raw, aud) },
+			},
+			{
+				Name:        "download",
+				Description: "Download a remote file or directory from a connected host to a local path (scp semantics: if local_path is an existing directory, the source keeps its name inside it; otherwise local_path is the final path and its parent must exist). local_path is resolved on the machine running SSHYard; cross-machine calls are not supported and missing local parent directories return `local destination parent directory \"<path>\" does not exist`.",
+				Schema: schema(`"session_id":{"type":"string"},`+
+					`"remote_path":{"type":"string","description":"Remote file or directory path"},`+
+					`"local_path":{"type":"string","description":"Local destination file or directory path on the machine running SSHYard"},`+
+					`"timeout_seconds":{"type":"integer","minimum":5,"maximum":1800,"description":"Default 300"}`, "session_id", "remote_path", "local_path"),
+				Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return a.mcpDownload(ctx, raw, aud) },
+			},
+			{
+				Name:        "sync",
+				Description: "Synchronize a local directory into a remote directory (one-way, local to remote). Creates remote_dir if missing and its parent exists. Files with the same size and 1-second modification time are skipped. With delete=true, remote entries absent locally are removed first. local_dir is resolved on the machine running SSHYard; cross-machine calls are not supported and missing local directories return `local source directory \"<path>\" does not exist`.",
+				Schema: schema(`"session_id":{"type":"string"},`+
+					`"local_dir":{"type":"string","description":"Local source directory path on the machine running SSHYard"},`+
+					`"remote_dir":{"type":"string","description":"Remote destination directory path"},`+
+					`"delete":{"type":"boolean","description":"Remove remote entries not present locally before uploading"},`+
+					`"timeout_seconds":{"type":"integer","minimum":5,"maximum":1800,"description":"Default 300"}`, "session_id", "local_dir", "remote_dir"),
+				Call: func(ctx context.Context, raw json.RawMessage) (string, error) { return a.mcpSync(ctx, raw, aud) },
 			},
 			{
 				Name:        "list_sessions",
@@ -771,31 +815,18 @@ func (a *App) mcpRun(ctx context.Context, raw json.RawMessage, aud *audit.Log) (
 	if strings.TrimSpace(args.Command) == "" {
 		return "", errors.New("empty command")
 	}
-	a.mcp.mu.Lock()
-	var s *mcpSession
-	for _, candidate := range a.mcp.sessions {
-		if candidate.id == args.SessionID {
-			s = candidate
-			break
-		}
+	s, done, err := a.acquireMCPSession(args.SessionID)
+	if err != nil {
+		return "", err
 	}
-	if s == nil || !a.mcpHostAllowedLocked(s.host.ID) {
-		a.mcp.mu.Unlock()
-		return "", fmt.Errorf("no session %q; call connect first", args.SessionID)
-	}
-	s.life.runs.Add(1)
-	a.mcp.mu.Unlock()
-	defer s.life.runs.Done()
+	defer done()
 	if aud == nil {
 		return "", errors.New("audit unavailable; command was not executed")
 	}
 	if err := aud.Prepare(time.Now()); err != nil {
 		return "", mcpAuditError{"audit unavailable; command was not executed", err}
 	}
-	timeout := mcpTimeout
-	if args.Timeout > 0 {
-		timeout = time.Duration(min(max(args.Timeout, int(remote.MinCommandTimeout/time.Second)), int(remote.MaxCommandTimeout/time.Second))) * time.Second
-	}
+	timeout := mcpTimeoutDuration(args.Timeout, mcpTimeout)
 	run := remote.New(s.client, remote.Options{CommandTimeout: timeout, TurnTimeout: remote.MaxCommandTimeout})
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()

@@ -26,10 +26,10 @@ func skillText(base, token string, tools []mcp.Tool) string {
 	api := base + mcp.APIPath
 	var b strings.Builder
 	b.WriteString(skillHead)
-	b.WriteString("description: Operate the user's SSH servers saved in SSHYard (list groups and hosts, open a connection, run shell commands) through SSHYard's local API. Use when the user asks to check, change or troubleshoot one of their servers.\n---\n\n")
+	b.WriteString("description: Operate the user's SSH servers saved in SSHYard (list groups and hosts, open a connection, run shell commands, upload, download and sync files) through SSHYard's local API. Use when the user asks to check, change, transfer files to/from or troubleshoot one of their servers.\n---\n\n")
 	fmt.Fprintf(&b, `# SSHYard
 
-SSHYard is the SSH client on this computer that holds the user's hosts. Its local API runs commands on them with the credentials saved in SSHYard, which you never see.
+SSHYard is the SSH client on this computer that holds the user's hosts. Its local API runs commands and transfers files on them with the credentials saved in SSHYard, which you never see.
 
 - Base URL: %[1]s
 - Every request needs the header `+"`Authorization: Bearer %[2]s`"+`.
@@ -40,7 +40,7 @@ SSHYard is the SSH client on this computer that holds the user's hosts. Its loca
 
 1. Find the host with list_groups and list_hosts.
 2. connect with its host_id to get a session_id.
-3. run_command on that session as often as needed.
+3. Call run_command, upload, download or sync on that session as often as needed.
 4. disconnect when done.
 
 `+"```sh"+`
@@ -49,11 +49,17 @@ curl -sS -X POST %[1]s/list_hosts \
 curl -sS -X POST %[1]s/run_command \
   -H "Authorization: Bearer %[2]s" -H "Content-Type: application/json" \
   -d '{"session_id":"s1","command":"uptime"}'
+curl -sS -X POST %[1]s/upload \
+  -H "Authorization: Bearer %[2]s" -H "Content-Type: application/json" \
+  -d '{"session_id":"s1","local_path":"./dist","remote_path":"/tmp/dist"}'
 `+"```"+`
 
 ## Rules
 
-- Every command runs on a real server. Start with read-only commands, and ask the user before anything that changes or deletes data, restarts services or reboots.
+- Every command and file transfer runs on a real server. Start with read-only operations, and ask the user before anything that changes or deletes data, restarts services or reboots.
+- For upload, download and sync, local paths are always resolved on the machine running SSHYard (cross-machine calls are not supported; missing local paths return an error such as `+"`local source path \"<path>\" does not exist`"+`).
+- upload and download follow scp destination rules: if the destination exists and is a directory, the source keeps its name inside it; otherwise the destination is the final path and its parent must exist.
+- sync is one-way (local to remote), skips files with the same size and 1-second modification time, and with `+"`delete: true`"+` removes extra remote entries first.
 - Never ask the user for passwords, keys or passphrases. A host refused because it needs one typed has to be used in SSHYard by the user.
 - If a host key is not trusted yet, ask the user to connect to the host once in SSHYard.
 - If the connection to the base URL is refused, agent access is off: ask the user to turn it on in SSHYard, Settings, MCP / Skill.

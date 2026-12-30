@@ -55,6 +55,13 @@ func TestGitignore(t *testing.T) {
 		checkSkip(t, f, dir, true, false)
 	}
 	checkSkip(t, New(filepath.Join(root, ".git"), Options{UseGitignore: true}), ".", true, false)
+	checkSkip(t, f, "10:30.tmp", false, true)
+	checkSkip(t, f, "CON/keep.tmp", false, false)
+	for _, bad := range []string{"../escape", "/abs", `a\b`} {
+		if _, err := f.Skip(bad, false); err == nil {
+			t.Errorf("Skip(%q) succeeded, want error", bad)
+		}
+	}
 }
 
 func TestGitignoreLoadsNestedRulesWhenVisited(t *testing.T) {

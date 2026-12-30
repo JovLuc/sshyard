@@ -1,0 +1,310 @@
+//go:build !windows
+
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/Licoy/sshyard/internal/ai/audit"
+	"github.com/Licoy/sshyard/internal/assets"
+	"github.com/Licoy/sshyard/internal/sftpsvc"
+	"github.com/Licoy/sshyard/internal/sshtest"
+	"golang.org/x/crypto/ssh"
+)
+
+func mcpAPIPost(t *testing.T, base, token, ep string, payload any) (int, map[string]any) {
+	t.Helper()
+	body, _ := json.Marshal(payload)
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/v1/"+ep, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func TestMCPFileTransferEndToEnd(t *testing.T) {
+	a, _, srv, h := bashHost(t)
+	remoteRoot, localRoot := t.TempDir(), t.TempDir()
+	srv.SFTPRoot = remoteRoot
+
+	c := startMCPClient(t, a)
+	t.Cleanup(func() { a.stopMCP(); a.waitMCP() })
+	sessID := connectMCPTest(t, a, h)
+
+	// Upload file via /mcp.
+	srcFile := filepath.Join(localRoot, "note.txt")
+	if err := os.WriteFile(srcFile, []byte("hello mcp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, failed := c.call("upload", map[string]any{"session_id": sessID, "local_path": srcFile, "remote_path": remoteRoot})
+	var upSum sftpsvc.TransferSummary
+	if failed || json.Unmarshal([]byte(text), &upSum) != nil || upSum.Files != 1 || upSum.Bytes != 9 {
+		t.Fatalf("upload: %v %s", failed, text)
+	}
+
+	// Upload directory & download via /api/v1.
+	srcDir := filepath.Join(localRoot, "dist")
+	if err := os.MkdirAll(srcDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(srcDir, "index.html"), []byte("<h1>hi</h1>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := mcpAPIPost(t, a.mcp.srv.Base(), c.token, "upload", map[string]any{"session_id": sessID, "local_path": srcDir, "remote_path": filepath.Join(remoteRoot, "web")}); code != http.StatusOK || out["result"].(map[string]any)["files"] != float64(1) {
+		t.Fatalf("api upload: %d %v", code, out)
+	}
+	if code, out := mcpAPIPost(t, a.mcp.srv.Base(), c.token, "download", map[string]any{"session_id": sessID, "remote_path": filepath.Join(remoteRoot, "note.txt"), "local_path": filepath.Join(localRoot, "api-dl.txt")}); code != http.StatusOK {
+		t.Fatalf("api download: %d %v", code, out)
+	}
+
+	// Download via /mcp.
+	dlDst := filepath.Join(localRoot, "downloaded.txt")
+	if text, failed := c.call("download", map[string]any{"session_id": sessID, "remote_path": filepath.Join(remoteRoot, "note.txt"), "local_path": dlDst}); failed {
+		t.Fatalf("download: %s", text)
+	}
+	if got, err := os.ReadFile(dlDst); err != nil || string(got) != "hello mcp" {
+		t.Fatalf("downloaded = %q %v", got, err)
+	}
+
+	// Sync with delete=true and verify audit records (5 calls -> 10 records, including default low-write in home).
+	syncRemote := filepath.Join(remoteRoot, "synced")
+	if err := os.MkdirAll(syncRemote, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(syncRemote, "stale.txt"), []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	text, failed = c.call("sync", map[string]any{"session_id": sessID, "local_dir": srcDir, "remote_dir": syncRemote, "delete": true})
+	var syncSum sftpsvc.SyncSummary
+	if failed || json.Unmarshal([]byte(text), &syncSum) != nil || syncSum.Uploaded != 1 || syncSum.Deleted != 1 {
+		t.Fatalf("sync: %v %s", failed, text)
+	}
+
+	recs, err := audit.New(a.p.DataDir).Read(audit.Filter{Host: h.ID})
+	if err != nil || len(recs) != 10 {
+		t.Fatalf("audit count = %d (%v), want 10", len(recs), err)
+	}
+	foundDelete, foundLowUpload := false, false
+	for _, rec := range recs {
+		if rec.Verdict == "started" {
+			continue
+		}
+		foundDelete = foundDelete || strings.Contains(rec.Command, "delete=true") && rec.Category == "delete" && rec.Risk == "high"
+		foundLowUpload = foundLowUpload || strings.HasPrefix(rec.Command, "upload ") && rec.Category == "low-write" && rec.Risk == "low"
+	}
+	if !foundDelete || !foundLowUpload {
+		t.Fatalf("audit grades: delete=%v lowUpload=%v", foundDelete, foundLowUpload)
+	}
+}
+
+func TestMCPFileTransferMissingLocalPath(t *testing.T) {
+	a, _, srv, h := bashHost(t)
+	srv.SFTPRoot = t.TempDir()
+	c := startMCPClient(t, a)
+	t.Cleanup(func() { a.stopMCP(); a.waitMCP() })
+	sessID := connectMCPTest(t, a, h)
+
+	missingFile := filepath.Join(t.TempDir(), "missing.txt")
+	if text, failed := c.call("upload", map[string]any{"session_id": sessID, "local_path": missingFile, "remote_path": srv.SFTPRoot}); !failed || text != fmt.Sprintf("local source path %q does not exist", missingFile) {
+		t.Fatalf("upload missing: %v %q", failed, text)
+	}
+	missingDir := filepath.Join(t.TempDir(), "missing-dir")
+	if text, failed := c.call("sync", map[string]any{"session_id": sessID, "local_dir": missingDir, "remote_dir": srv.SFTPRoot}); !failed || text != fmt.Sprintf("local source directory %q does not exist", missingDir) {
+		t.Fatalf("sync missing: %v %q", failed, text)
+	}
+	missingParent := filepath.Join(t.TempDir(), "no-parent")
+	if text, failed := c.call("download", map[string]any{"session_id": sessID, "remote_path": srv.SFTPRoot, "local_path": filepath.Join(missingParent, "out.txt")}); !failed || text != fmt.Sprintf("local destination parent directory %q does not exist", missingParent) {
+		t.Fatalf("download missing parent: %v %q", failed, text)
+	}
+	if text, failed := c.call("upload", map[string]any{"session_id": "bad", "local_path": missingFile, "remote_path": srv.SFTPRoot}); !failed || !strings.Contains(text, "connect first") {
+		t.Fatalf("invalid session: %v %q", failed, text)
+	}
+	if text, failed := c.call("upload", map[string]any{"session_id": sessID, "local_path": " ", "remote_path": srv.SFTPRoot}); !failed || text != "empty local_path" {
+		t.Fatalf("empty local_path: %v %q", failed, text)
+	}
+	regFile := filepath.Join(t.TempDir(), "notadir")
+	if err := os.WriteFile(regFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, failed := c.call("sync", map[string]any{"session_id": sessID, "local_dir": regFile, "remote_dir": srv.SFTPRoot}); !failed || !strings.Contains(text, "is not a directory") {
+		t.Fatalf("sync non-dir: %v %q", failed, text)
+	}
+	if err := os.WriteFile(filepath.Join(a.homeDir(), "homefile.txt"), []byte("home"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if text, failed := c.call("upload", map[string]any{"session_id": sessID, "local_path": "~/homefile.txt", "remote_path": srv.SFTPRoot}); failed {
+		t.Fatalf("tilde local upload: %s", text)
+	}
+	oldHome := a.p.HomeDir
+	a.p.HomeDir = filepath.Join(t.TempDir(), "no-home", "user")
+	t.Cleanup(func() { a.p.HomeDir = oldHome })
+	if text, failed := c.call("download", map[string]any{"session_id": sessID, "remote_path": filepath.Join(srv.SFTPRoot, "homefile.txt"), "local_path": "~/"}); !failed || !strings.Contains(text, filepath.Dir(a.p.HomeDir)) {
+		t.Fatalf("missing home trailing slash: %v %q", failed, text)
+	}
+}
+
+func TestMCPFileTransferAuditAndAllowlist(t *testing.T) {
+	a, _, srv, h := bashHost(t)
+	remoteRoot := t.TempDir()
+	srv.SFTPRoot = remoteRoot
+	t.Cleanup(func() { a.stopMCP(); a.waitMCP() })
+
+	s := a.Settings()
+	s.MCPAllowlist, s.MCPAllowedHosts = true, []string{h.ID}
+	if err := a.ApplySettings(s); err != nil {
+		t.Fatal(err)
+	}
+	sessID := connectMCPTest(t, a, h)
+
+	src := filepath.Join(t.TempDir(), "f.txt")
+	if err := os.WriteFile(src, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(map[string]any{"session_id": sessID, "local_path": src, "remote_path": remoteRoot})
+
+	// Audit failure refuses execution without touching the remote server.
+	badDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(badDir, "ai-audit"), []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.mcpUpload(context.Background(), raw, audit.New(badDir)); err == nil || !strings.Contains(err.Error(), "not executed") {
+		t.Fatalf("expected audit refusal, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(remoteRoot, "f.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("file uploaded despite audit failure: %v", err)
+	}
+
+	// Revoking allowlist blocks transfers without closing the shared SSH transport.
+	client, release, err := a.pool.Acquire(context.Background(), a.poolKey(h), a.hostConfig(h, nil, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	aud := audit.New(a.p.DataDir)
+	if _, err := a.mcpUpload(context.Background(), raw, aud); err != nil {
+		t.Fatalf("allowed upload: %v", err)
+	}
+	s.MCPAllowedHosts = nil
+	if err := a.ApplySettings(s); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.mcpUpload(context.Background(), raw, aud); err == nil || !strings.Contains(err.Error(), "connect first") {
+		t.Fatalf("revoked upload should fail: %v", err)
+	}
+	sshSess, err := client.NewSession()
+	if err != nil || sshSess.Run("true") != nil {
+		t.Fatalf("shared transport broken after revoke: %v", err)
+	}
+	_ = sshSess.Close()
+}
+
+func TestMCPFileTransferHostProtocolSettingsAndPolicy(t *testing.T) {
+	a, _, srv, h := bashHost(t)
+	remoteRoot, localDir := t.TempDir(), t.TempDir()
+	srv.NoSFTP = true
+	var execCalled atomic.Bool
+	baseExec := sshtest.ShellExec(remoteRoot)
+	srv.Exec = func(ch ssh.Channel, cmd string) int { execCalled.Store(true); return baseExec(ch, cmd) }
+	t.Cleanup(func() { a.stopMCP(); a.waitMCP() })
+
+	if err := os.WriteFile(filepath.Join(localDir, ".DS_Store"), []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	localFile := filepath.Join(localDir, "keep.txt")
+	if err := os.WriteFile(localFile, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	aud := audit.New(a.p.DataDir)
+	sessID := connectMCPTest(t, a, h)
+	rawFile, _ := json.Marshal(map[string]any{"session_id": sessID, "local_path": localFile, "remote_path": remoteRoot})
+
+	// SFTPOnly refuses fallback; SCPOnly routes through shell/SCP.
+	h.FileProtocol = assets.FileSFTP
+	if _, err := a.Store().Update(h); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.mcpUpload(context.Background(), rawFile, aud); !errors.Is(err, sftpsvc.ErrNoSFTP) || execCalled.Load() {
+		t.Fatalf("SFTPOnly err=%v exec=%v", err, execCalled.Load())
+	}
+	h.FileProtocol = assets.FileSCP
+	if _, err := a.Store().Update(h); err != nil {
+		t.Fatal(err)
+	}
+	_, scpErr := a.mcpUpload(context.Background(), rawFile, aud)
+	if !execCalled.Load() {
+		t.Fatalf("SCPOnly did not invoke shell/SCP: %v", scpErr)
+	}
+	if _, err := exec.LookPath("scp"); err == nil && scpErr != nil {
+		t.Fatalf("SCPOnly upload failed: %v", scpErr)
+	}
+
+	// Settings (UploadSystemFiles, UploadFileMode) and dynamic AIPolicy (~ patterns) take effect.
+	srv.NoSFTP, srv.SFTPRoot = false, remoteRoot
+	h.FileProtocol, h.AIPolicy.Sensitive = assets.FileSFTP, []string{"~/filtered/**"}
+	if _, err := a.Store().Update(h); err != nil {
+		t.Fatal(err)
+	}
+	st := a.Settings()
+	st.UploadSystemFiles, st.UploadFileMode = false, "0600"
+	if err := a.ApplySettings(st); err != nil {
+		t.Fatal(err)
+	}
+	rawSync, _ := json.Marshal(map[string]any{"session_id": sessID, "local_dir": localDir, "remote_dir": "~/filtered", "delete": true})
+	if _, err := a.mcpSync(context.Background(), rawSync, aud); err != nil {
+		t.Fatalf("mcpSync: %v", err)
+	}
+	if fi, err := os.Stat(filepath.Join(remoteRoot, "filtered", "keep.txt")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("synced file mode = %v %v", fi, err)
+	}
+	if _, err := os.Stat(filepath.Join(remoteRoot, "filtered", ".DS_Store")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf(".DS_Store should be filtered out: %v", err)
+	}
+	rawDl, _ := json.Marshal(map[string]any{"session_id": sessID, "remote_path": "~/filtered/keep.txt", "local_path": filepath.Join(t.TempDir(), "keep.txt")})
+	if _, err := a.mcpDownload(context.Background(), rawDl, aud); err != nil {
+		t.Fatalf("tilde download: %v", err)
+	}
+
+	recs, err := aud.Read(audit.Filter{Host: h.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundSens, foundDel := false, false
+	for _, rec := range recs {
+		if rec.Verdict == "started" {
+			continue
+		}
+		foundSens = foundSens || strings.Contains(rec.Command, "~/filtered/keep.txt") && rec.Category == "sensitive-read" && rec.Risk == "medium"
+		foundDel = foundDel || strings.Contains(rec.Command, "sync ") && rec.Category == "delete" && rec.Risk == "high"
+	}
+	if !foundSens || !foundDel {
+		t.Fatalf("audit grades: sensitive=%v delete=%v", foundSens, foundDel)
+	}
+
+	// Cancelled transfer records cancelled verdict without breaking the session.
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := a.mcpUpload(cctx, rawFile, aud); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled mcpUpload err = %v", err)
+	}
+	recs, err = aud.Read(audit.Filter{Host: h.ID})
+	if err != nil || recs[len(recs)-1].Verdict != "cancelled" || recs[len(recs)-1].ExitCode == nil || *recs[len(recs)-1].ExitCode != -1 {
+		t.Fatalf("canceled audit record = %+v %v", recs[len(recs)-1], err)
+	}
+}

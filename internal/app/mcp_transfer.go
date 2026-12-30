@@ -1,0 +1,285 @@
+package app
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Licoy/sshyard/internal/ai/audit"
+	"github.com/Licoy/sshyard/internal/ai/policy"
+	"github.com/Licoy/sshyard/internal/ai/remote"
+	"github.com/Licoy/sshyard/internal/assets"
+	"github.com/Licoy/sshyard/internal/session"
+	"github.com/Licoy/sshyard/internal/sftpsvc"
+)
+
+// MCP file transfer tools (upload, download, sync) always resolve local paths
+// on the machine running SSHYard; cross-machine calls are not supported.
+
+const mcpTransferTimeout = 5 * time.Minute
+
+// acquireMCPSession looks up an active, still-allowed session and registers an
+// in-flight operation; callers must invoke the returned release function.
+func (a *App) acquireMCPSession(sessionID string) (*mcpSession, func(), error) {
+	a.mcp.mu.Lock()
+	var s *mcpSession
+	for _, candidate := range a.mcp.sessions {
+		if candidate.id == sessionID {
+			s = candidate
+			break
+		}
+	}
+	if s == nil || !a.mcpHostAllowedLocked(s.host.ID) {
+		a.mcp.mu.Unlock()
+		return nil, nil, fmt.Errorf("no session %q; call connect first", sessionID)
+	}
+	s.life.runs.Add(1)
+	a.mcp.mu.Unlock()
+	return s, s.life.runs.Done, nil
+}
+
+func (a *App) expandLocalPath(p string) string {
+	if p == "~" || len(p) > 1 && p[0] == '~' && os.IsPathSeparator(p[1]) {
+		if home := a.homeDir(); home != "" {
+			if p == "~" {
+				return home
+			}
+			return filepath.Join(home, p[2:])
+		}
+	}
+	return p
+}
+
+func mcpTimeoutDuration(timeoutSec int, fallback time.Duration) time.Duration {
+	if timeoutSec <= 0 {
+		return fallback
+	}
+	return time.Duration(min(max(timeoutSec, int(remote.MinCommandTimeout/time.Second)), int(remote.MaxCommandTimeout/time.Second))) * time.Second
+}
+
+// openMCPSFTP honors the host's FileProtocol and SFTPSudo settings using only
+// saved credentials (never UI-typed state).
+func (a *App) openMCPSFTP(ctx context.Context, s *mcpSession, h assets.Host) (*sftpsvc.Client, error) {
+	if h.SFTPSudo && h.SSH() {
+		var pass string
+		if key, passphrase := a.promptKey(h, session.KindAuth); key != "" && !passphrase && h.Auth != assets.AuthAsk {
+			if b, err := a.kc.Get(key); err == nil {
+				pass = string(b)
+			}
+		}
+		return sftpsvc.NewSudo(ctx, s.client, pass)
+	}
+	return sftpsvc.NewProtocol(ctx, s.client, filesProtocol(h.FileProtocol))
+}
+
+type mcpTransferArgs struct {
+	SessionID  string `json:"session_id"`
+	LocalPath  string `json:"local_path"`
+	RemotePath string `json:"remote_path"`
+	LocalDir   string `json:"local_dir"`
+	RemoteDir  string `json:"remote_dir"`
+	Delete     bool   `json:"delete"`
+	Timeout    int    `json:"timeout_seconds"`
+}
+
+type mcpTransferSpec struct {
+	op, cmdDesc string
+	timeoutSec  int
+	action      policy.Action
+	destructive bool
+	run         func(ctx context.Context, sc *sftpsvc.Client) (result any, remotePath string, bytes int64, err error)
+}
+
+func requireNonEmpty(name, val string) error {
+	if strings.TrimSpace(val) == "" {
+		return errors.New("empty " + name)
+	}
+	return nil
+}
+
+// execMCPTransfer enforces audit-before-execution, ties cancellation to both
+// request context and session lifetime, and records the classified audit result.
+func (a *App) execMCPTransfer(ctx context.Context, s *mcpSession, aud *audit.Log, spec mcpTransferSpec) (string, error) {
+	if aud == nil {
+		return "", errors.New("audit unavailable; transfer was not executed")
+	}
+	start := time.Now()
+	if err := aud.Prepare(start); err != nil {
+		return "", mcpAuditError{"audit unavailable; transfer was not executed", err}
+	}
+	rec := policy.AuditRecord{
+		Time: start, SessionID: "mcp-" + s.id, PaneID: "mcp", Agent: "mcp",
+		Host: s.host.ID, Mode: "mcp", Where: string(policy.Remote),
+		Command: policy.Redact(spec.cmdDesc), Verdict: "started", Decider: "mcp",
+	}
+	if err := aud.Record(rec); err != nil {
+		return "", mcpAuditError{"audit unavailable; transfer was not executed", err}
+	}
+
+	timeout := mcpTimeoutDuration(spec.timeoutSec, mcpTransferTimeout)
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	stopLife := context.AfterFunc(s.life.ctx, cancel)
+	if s.life.ctx.Err() != nil {
+		cancel()
+	}
+	defer func() { stopLife(); cancel() }()
+
+	host := s.host
+	if cur, ok := a.store.Get(s.host.ID); ok {
+		host = cur
+	}
+	action := spec.action
+	scope := policy.Scope{WritableRoots: host.AIPolicy.WritableRoots, Sensitive: host.AIPolicy.Sensitive}
+	var result any
+	var bytes int64
+	sc, err := a.openMCPSFTP(runCtx, s, host)
+	if err == nil {
+		var closeOnce sync.Once
+		closeSC := func() { closeOnce.Do(func() { _ = sc.Close() }) }
+		stopClose := context.AfterFunc(runCtx, closeSC)
+		var resolved string
+		result, resolved, bytes, err = spec.run(runCtx, sc)
+		if resolved != "" {
+			action.Path = resolved
+		}
+		if runCtx.Err() == nil {
+			scope.Home, _ = sc.Home()
+		}
+		stopClose()
+		closeSC()
+	}
+	if err != nil && runCtx.Err() != nil && !errors.Is(err, runCtx.Err()) {
+		err = runCtx.Err()
+	}
+
+	grade := policy.NewEngine().Classify(action, scope)
+	if spec.destructive && policy.Rank(grade.Risk) < policy.Rank(policy.RiskHigh) {
+		grade.Category, grade.Risk = "delete", policy.RiskHigh
+	}
+	exit := 0
+	if errors.Is(err, context.Canceled) {
+		exit = -1
+	} else if err != nil {
+		exit = 1
+	}
+	rec.Category, rec.Risk, rec.Verdict = string(grade.Category), grade.Risk.String(), mcpRunVerdict(err)
+	rec.ExitCode, rec.DurationMS, rec.OutputBytes = &exit, time.Since(start).Milliseconds(), bytes
+	if recordErr := aud.Record(rec); recordErr != nil {
+		return "", errors.Join(err, mcpAuditError{"transfer finished but audit recording failed; do not retry the transfer automatically", recordErr})
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "", fmt.Errorf("%s timed out after %s", spec.op, timeout)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s failed: %w", spec.op, err)
+	}
+	return toJSON(result), nil
+}
+
+func (a *App) mcpTransfer(ctx context.Context, raw json.RawMessage, aud *audit.Log, op string) (string, error) {
+	var args mcpTransferArgs
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return "", err
+	}
+	localRaw, remoteRaw, localField, remoteField := args.LocalPath, args.RemotePath, "local_path", "remote_path"
+	if op == "sync" {
+		localRaw, remoteRaw, localField, remoteField = args.LocalDir, args.RemoteDir, "local_dir", "remote_dir"
+	}
+	if op == "download" {
+		if err := cmp.Or(requireNonEmpty(remoteField, remoteRaw), requireNonEmpty(localField, localRaw)); err != nil {
+			return "", err
+		}
+	} else if err := cmp.Or(requireNonEmpty(localField, localRaw), requireNonEmpty(remoteField, remoteRaw)); err != nil {
+		return "", err
+	}
+	s, done, err := a.acquireMCPSession(args.SessionID)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+
+	localResolved := a.expandLocalPath(localRaw)
+	switch op {
+	case "upload":
+		if _, err := os.Stat(localResolved); errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("local source path %q does not exist", localRaw)
+		} else if err != nil {
+			return "", err
+		}
+		return a.execMCPTransfer(ctx, s, aud, mcpTransferSpec{
+			op: op, timeoutSec: args.Timeout,
+			cmdDesc: fmt.Sprintf("upload %s -> %s", localRaw, remoteRaw),
+			action:  policy.Action{Where: policy.Remote, Tool: "write_file", Path: remoteRaw},
+			run: func(runCtx context.Context, sc *sftpsvc.Client) (any, string, int64, error) {
+				sum, err := sc.UploadPath(runCtx, localResolved, remoteRaw, a.mcpTransferOptions())
+				return sum, sum.RemotePath, sum.Bytes, err
+			},
+		})
+	case "download":
+		localClean := filepath.Clean(localResolved)
+		if _, err := os.Stat(localClean); errors.Is(err, fs.ErrNotExist) {
+			parent := filepath.Dir(localClean)
+			if _, perr := os.Stat(parent); errors.Is(perr, fs.ErrNotExist) {
+				cleanArg := filepath.Clean(localRaw)
+				display := filepath.Dir(cleanArg)
+				if cleanArg == "~" {
+					display = parent
+				}
+				return "", fmt.Errorf("local destination parent directory %q does not exist", display)
+			} else if perr != nil {
+				return "", perr
+			}
+		} else if err != nil {
+			return "", err
+		}
+		return a.execMCPTransfer(ctx, s, aud, mcpTransferSpec{
+			op: op, timeoutSec: args.Timeout,
+			cmdDesc: fmt.Sprintf("download %s -> %s", remoteRaw, localRaw),
+			action:  policy.Action{Where: policy.Remote, Tool: "read_file", Path: remoteRaw},
+			run: func(runCtx context.Context, sc *sftpsvc.Client) (any, string, int64, error) {
+				sum, err := sc.DownloadPath(runCtx, remoteRaw, localResolved)
+				return sum, sum.RemotePath, sum.Bytes, err
+			},
+		})
+	default:
+		fi, err := os.Stat(localResolved)
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("local source directory %q does not exist", localRaw)
+		}
+		if err != nil {
+			return "", err
+		}
+		if !fi.IsDir() {
+			return "", fmt.Errorf("%s is not a directory", localRaw)
+		}
+		return a.execMCPTransfer(ctx, s, aud, mcpTransferSpec{
+			op: op, timeoutSec: args.Timeout, destructive: args.Delete,
+			cmdDesc: fmt.Sprintf("sync %s -> %s (delete=%v)", localRaw, remoteRaw, args.Delete),
+			action:  policy.Action{Where: policy.Remote, Tool: "write_file", Path: remoteRaw},
+			run: func(runCtx context.Context, sc *sftpsvc.Client) (any, string, int64, error) {
+				sum, err := sc.SyncDir(runCtx, localResolved, remoteRaw, args.Delete, a.mcpTransferOptions())
+				return sum, sum.RemoteDir, sum.Bytes, err
+			},
+		})
+	}
+}
+
+func (a *App) mcpUpload(ctx context.Context, raw json.RawMessage, aud *audit.Log) (string, error) {
+	return a.mcpTransfer(ctx, raw, aud, "upload")
+}
+
+func (a *App) mcpDownload(ctx context.Context, raw json.RawMessage, aud *audit.Log) (string, error) {
+	return a.mcpTransfer(ctx, raw, aud, "download")
+}
+
+func (a *App) mcpSync(ctx context.Context, raw json.RawMessage, aud *audit.Log) (string, error) {
+	return a.mcpTransfer(ctx, raw, aud, "sync")
+}
